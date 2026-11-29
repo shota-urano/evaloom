@@ -22,6 +22,10 @@ func TestRequestConstraints(t *testing.T) {
 		{"unknown source", func(v map[string]any) { object(object(v, "task"), "source")["kind"] = "other" }},
 		{"manual with identifier", func(v map[string]any) { object(object(v, "task"), "source")["kind"] = "manual" }},
 		{"linear without identifier", func(v map[string]any) { object(object(v, "task"), "source")["identifier"] = nil }},
+		{"program with url", func(v map[string]any) { object(object(v, "task"), "source")["kind"] = "program" }},
+		{"program without identifier", func(v map[string]any) {
+			object(v, "task")["source"] = map[string]any{"kind": "program", "identifier": nil, "url": nil}
+		}},
 		{"unknown route", func(v map[string]any) { object(v, "route")["kind"] = "other" }},
 		{"harness with project", func(v map[string]any) { object(v, "route")["kind"] = "harness" }},
 		{"project without id", func(v map[string]any) { object(v, "route")["projectId"] = nil }},
@@ -46,6 +50,19 @@ func TestRequestConstraints(t *testing.T) {
 				t.Fatal("invalid request accepted")
 			}
 		})
+	}
+}
+
+// Spec 20: a program task names its program client ID and has a null url.
+func TestRequestProgramSource(t *testing.T) {
+	value := document(t, requestExample(t))
+	object(value, "task")["source"] = map[string]any{"kind": "program", "identifier": "brain-research", "url": nil}
+	var request contract.Request
+	if err := json.Unmarshal(encode(t, value), &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Task.Source.Kind != "program" || *request.Task.Source.Identifier != "brain-research" || request.Task.Source.URL != nil {
+		t.Fatalf("source=%+v", request.Task.Source)
 	}
 }
 

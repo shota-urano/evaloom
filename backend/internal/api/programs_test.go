@@ -386,3 +386,29 @@ func TestProgramTaskFiles(t *testing.T) {
 		}
 	}
 }
+
+// A program task's claim names its program client ID as the source identifier
+// with a null url (task-005,
+// 2026-11-29: the Runner rejected source=program and left the claim claimed).
+func TestProgramTaskClaimCarriesProgramSource(t *testing.T) {
+	p := newProgramFixture(t)
+	token, err := runnerauth.Register(context.Background(), p.db, "claim-runner", "Claim Runner", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var profileID string
+	if err := p.db.QueryRow(`SELECT default_profile_id FROM harnesses WHERE id = 'harness-a'`).Scan(&profileID); err != nil {
+		t.Fatal(err)
+	}
+	enableDirectRouting(t, p.authFixture, profileID, "claim-runner")
+	created := p.mustCreate(t, "claim-source", http.StatusCreated)
+	status, body := requestClaim(t, p.authFixture, token)
+	job := requireClaim(t, status, body)
+	if job.Execution.TaskID != created.TaskID || job.Task.Source.Kind != model.SourceProgram ||
+		job.Task.Source.Identifier == nil || *job.Task.Source.Identifier != "brain-research" || job.Task.Source.URL != nil {
+		t.Fatalf("claim source: %s", body)
+	}
+	if !strings.Contains(string(body), `"source":{"kind":"program","identifier":"brain-research","url":null}`) {
+		t.Fatalf("claim source JSON: %s", body)
+	}
+}

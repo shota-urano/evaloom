@@ -149,7 +149,7 @@ Project が持つのは、vision.md 4章の6項目だけとする（本人決定
 | 列 | 型 | 説明 |
 |---|---|---|
 | id | TEXT PK | `task-<連番>` |
-| source | TEXT | `manual` / `linear` |
+| source | TEXT | `manual` / `linear` / `program`（プログラムからの入口、[`20-program-intake.md`](./20-program-intake.md)） |
 | project_id | TEXT NULL FK→projects | 振り分け先が Project のとき |
 | harness_id | TEXT NULL FK→harnesses | 振り分け先がスペシャルハーネスのとき |
 | title | TEXT | 件名 |
@@ -158,7 +158,8 @@ Project が持つのは、vision.md 4章の6項目だけとする（本人決定
 | collaboration_mode | TEXT | `solo` だけ（requirements 8.2） |
 | status | TEXT | 5.1 のタスク状態 |
 | intake_block_cause | TEXT NULL | 5.7 の保留の理由。保留していなければ NULL |
-| idempotency_key | TEXT UNIQUE | 二重作成の防止（手動は画面が採番、Linear は `linear:<Issue ID>:<attach_seq>`） |
+| program_client_id | TEXT NULL FK→program_clients | source=`program` のときだけ入る（CHECK 制約）。program_clients の表は [`20-program-intake.md`](./20-program-intake.md) 7章 |
+| idempotency_key | TEXT UNIQUE | 二重作成の防止（手動は画面が採番、Linear は `linear:<Issue ID>:<attach_seq>`、プログラムは `program:<client ID>:<Idempotency-Key>`） |
 | created_at / updated_at | TEXT | |
 
 - project_id と harness_id は、多くても一方だけを入れる（CHECK 制約）。両方 NULL（振り分け先が未定）を許すのは、status が `received` / `routing` / `cancelled` のときだけとする（アプリ側で検証する）。

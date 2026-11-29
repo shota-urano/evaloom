@@ -274,6 +274,7 @@ heartbeat の要求と応答は次のとおりとする。
 | タグの付け替え、Profile の中身を読めない、参照するパスが無い | 段を始めずに `config_error` |
 | 宣言した鍵が保管に無い、`write` の鍵を prepare に求めた | 段を始めずに `config_error` |
 | 作業領域のパスが `workspaceRoot` の外に解決される | 段を始めずに `config_error` |
+| claim の中身から段の要求 JSON（契約 6.1）を組み立てられない（知らない出どころ・振り分け先、契約に合わない値） | 段の中身を動かさずに `config_error`。`stage_started` には失敗を書いた代わりの要求を登録し、理由を段のログ（stream=`runner`、`config_error: ` で始まる1行）に残してから `stage_finished` を送る。Execution を claimed のまま残さない（2026-11-29 の task-005） |
 | 引き継ぐ作業領域が無い | 再開なら Control Plane が `blocked`（`workspace_missing`）、最初から始める Execution なら `config_error`（3.5） |
 | Sandbox の作成の失敗 | `sandbox_error` |
 | プログラムの段の結果のファイルが無い・JSON として読めない | `contract_error`（終了コードにかかわらず、契約 6.4） |

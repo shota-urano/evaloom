@@ -15,7 +15,7 @@ func TestDataModelAdditionalEnums(t *testing.T) {
 		{"stage", decode[model.Stage], []string{"prepare", "work", "check", "publish"}},
 		{"stage status", decode[model.StageStatus], []string{"running", "succeeded", "failed", "blocked", "needs_approval", "unknown", "question", "cancelled", "timed_out"}},
 		{"execution mode", decode[model.ExecutionMode], []string{"continue", "fresh"}},
-		{"task source", decode[model.TaskSource], []string{"manual", "linear"}},
+		{"task source", decode[model.TaskSource], []string{"manual", "linear", "program"}},
 		{"route kind", decode[model.RouteKind], []string{"project", "harness"}},
 		{"proposal status", decode[model.RouteProposalStatus], []string{"queued", "running", "proposed", "failed", "decided", "superseded", "cancelled"}},
 		{"decision kind", decode[model.DecisionKind], []string{"route", "approval", "blocked", "question"}},

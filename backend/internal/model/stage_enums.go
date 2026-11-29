@@ -74,11 +74,13 @@ type TaskSource string
 const (
 	SourceManual TaskSource = "manual"
 	SourceLinear TaskSource = "linear"
+	// SourceProgram is a task created through the program intake (spec 20).
+	SourceProgram TaskSource = "program"
 )
 
 func (v TaskSource) Validate() error {
 	switch v {
-	case SourceManual, SourceLinear:
+	case SourceManual, SourceLinear, SourceProgram:
 		return nil
 	default:
 		return fmt.Errorf("invalid TaskSource %q", v)

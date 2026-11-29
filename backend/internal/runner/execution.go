@@ -54,11 +54,11 @@ func (r *Runner) ExecuteClaim(ctx context.Context, config Config, claim Claim, f
 			first = resume.Stage
 		}
 		requestLinks, _, _ := stageTaskLinks(claim, def, first, adapters)
+		reportCtx := context.WithoutCancel(ctx)
 		request, requestErr := stageRequestWithLinks(claim, first, e.paths, resume, requestLinks)
 		if requestErr != nil {
-			return requestErr
+			return r.failUnbuildableStage(reportCtx, r, claim.Execution.ID, first, requestErr)
 		}
-		reportCtx := context.WithoutCancel(ctx)
 		attempt, reportErr := r.StartStage(reportCtx, claim.Execution.ID, first, request)
 		if reportErr != nil {
 			return reportErr

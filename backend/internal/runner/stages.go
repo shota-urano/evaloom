@@ -179,7 +179,7 @@ func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile Lo
 		requestLinks, links, linksErr := stageTaskLinks(claim, profile.Definition, stage, services.Adapters)
 		request, err := stageRequestWithLinks(claim, stage, services.Paths, resume, requestLinks)
 		if err != nil {
-			return err
+			return runner.failUnbuildableStage(reportCtx, services.Reporter, claim.Execution.ID, stage, err)
 		}
 		attempt, err := services.Reporter.StartStage(reportCtx, claim.Execution.ID, stage, request)
 		if err != nil {
@@ -254,6 +254,51 @@ func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile Lo
 	}
 }
 
+// failUnbuildableStage ends a stage whose request cannot be assembled from the
+// claim (spec 05 6: config_error without starting the stage). Nothing runs:
+// stage_started registers a placeholder request that records the failure, the
+// reason goes to the stage log as one stream=runner "config_error: " line, and
+// stage_finished reports config_error, so the Control Plane fails the
+// Execution with that reason instead of leaving it active and holding later
+// tasks (task-005, 2026-11-29). The cause is returned for the Runner's own log.
+func (runner *Runner) failUnbuildableStage(ctx context.Context, reporter StageReporter, executionID string, stage model.Stage, cause error) error {
+	reason := "runner could not build the stage request: " + stageFailureReason(cause)
+	placeholder, err := json.Marshal(map[string]any{"stage": stage, "runnerError": "config_error", "message": reason})
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	attempt, err := reporter.StartStage(ctx, executionID, stage, placeholder)
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+	if attempt < 1 {
+		return errors.Join(cause, fmt.Errorf("runner: invalid stage attempt"))
+	}
+	// Only the Runner's own reporter delivers logs to the Control Plane; a
+	// substituted reporter (tests) receives the outcome alone.
+	if reporter == StageReporter(runner) {
+		if err := runner.noteRunnerFailure(ctx, executionID, stage, "config_error: "+reason); err != nil {
+			return errors.Join(cause, err)
+		}
+	}
+	_, err = reporter.FinishStage(ctx, executionID, stage, attempt, StageOutcome{RunnerError: strPtr("config_error")})
+	return errors.Join(cause, err)
+}
+
+// noteRunnerFailure delivers one stream=runner line in the stage's log before
+// stage_finished, as RunStage does for its own Runner-decided failures.
+func (runner *Runner) noteRunnerFailure(ctx context.Context, executionID string, stage model.Stage, text string) error {
+	log, err := runner.NewLog(executionID, string(stage), nil)
+	if err != nil {
+		return err
+	}
+	delivered := make(chan error, 1)
+	go func() { delivered <- log.Deliver(ctx) }()
+	noteErr := log.Note(text, MaxStageFailureReason)
+	finishErr := log.Finish(false)
+	return errors.Join(noteErr, finishErr, <-delivered)
+}
+
 // modelAPIDestinations is the union of the registered Adapters' model API
 // destinations (the Q146 list).
 func modelAPIDestinations(adapters *adapter.Registry) []string {
@@ -304,8 +349,13 @@ func stageRequestWithLinks(claim Claim, stage model.Stage, paths contract.Reques
 		s := model.Stage(*claim.Execution.ResumeStage)
 		r.Execution.ResumeStage = &s
 	}
-	if json.Unmarshal(claim.Task.Source, &r.Task.Source) != nil || json.Unmarshal(claim.Route, &r.Route) != nil {
-		return nil, fmt.Errorf("runner: invalid stage request source or route")
+	// The decode error names the rejected value (e.g. an unknown source kind);
+	// claim data carries no secrets.
+	if err := json.Unmarshal(claim.Task.Source, &r.Task.Source); err != nil {
+		return nil, fmt.Errorf("runner: invalid stage request source: %w", err)
+	}
+	if err := json.Unmarshal(claim.Route, &r.Route); err != nil {
+		return nil, fmt.Errorf("runner: invalid stage request route: %w", err)
 	}
 	if len(claim.Previous) > 0 && json.Unmarshal(claim.Previous, &r.Previous) != nil {
 		return nil, fmt.Errorf("runner: invalid previous execution")
@@ -322,8 +372,11 @@ func stageRequestWithLinks(claim Claim, stage model.Stage, paths contract.Reques
 	// stage-specific fields. No Profile definition, secret values or host-only
 	// metadata are copied into the request.
 	var validated contract.Request
-	if err != nil || json.Unmarshal(data, &validated) != nil {
-		return nil, fmt.Errorf("runner: invalid stage request")
+	if err == nil {
+		err = json.Unmarshal(data, &validated)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("runner: invalid stage request: %w", err)
 	}
 	return data, nil
 }

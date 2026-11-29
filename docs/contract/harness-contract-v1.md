@@ -216,7 +216,7 @@ Evaloom は段ごとに要求 JSON を読み取り専用のファイルとして
 | `execution.mode` | すべて | `continue`（前回の作業領域を引き継ぐ）/ `fresh`（新しい作業領域）。10.3 |
 | `execution.resumeStage` | すべて | 本人の判断の後に途中の段から再開したときの段。最初から始めたときは `null` |
 | `task.title` / `body` / `acceptanceCriteria` | すべて | 外から来た文（6.6）。`acceptanceCriteria` は `optional` の Profile では空文字列のことがある |
-| `task.source` | すべて | `kind` は `linear` / `manual`。`manual` では `identifier` と `url` は `null` |
+| `task.source` | すべて | `kind` は `linear` / `manual` / `program`。`manual` では `identifier` と `url` は `null`。`program`（プログラムからの入口、Evaloom の仕様 20）では `identifier` がプログラムの client ID（例 `brain-research`）で、`url` は `null` |
 | `route` | すべて | `kind` は `project` / `harness`。`harness` のとき `projectId` と `projectName` は `null` |
 | `params` | すべて | Project の渡す値。スペシャルハーネスへ直接振り分けたときは `{}` |
 | `previous` | すべて | 同じタスクの直前の Execution の記録。無ければ `null`。指示ではなく参考資料 |
@@ -528,4 +528,5 @@ prepare と check の段の通話口では `{ "op": "cancel_check" }` だけを�
 | 2026-11-10 | 第1版の下書きを作る（vision.md と 2026-11-10 の本人決定から） |
 | 2026-11-18 | 6.4 に、外への接続を宣言した段だけに渡すプロキシの環境変数と、名前解決をプロキシの側で行うことを書き足す（Q220、2026-11-18 本人決定。実装どおり） |
 | 2026-11-23 | 任意項目 `stages.prepare.network.taskLinks`（5.2）と、要求 JSON の `taskLinks`（6.1）を足す。依頼に書かれたリンクだけを、AI を使わない準備の段で取りに行けるようにするため（Q233、2026-11-23 本人決定） |
+| 2026-11-29 | 要求 JSON の `task.source.kind` に `program` を足す（6.1）。プログラムからの入口（Evaloom の仕様 20、PR #157）で作ったタスクの出どころで、`identifier` は client ID、`url` は `null`。仕様 20 で足したのに要求 JSON の組み立てが受け付けず、Runner が段を始められなかったため（2026-11-29 の task-005） |
 | 2026-11-10 | 整合のため任意項目を足す。`stages.work.resume`（Q124）、`stages.<段>.runtime`（Q147）。`slot` の形（Q138）、`toolPermissions` の登録時の検査（Q145）、`network.allow` にモデルの API を書けないこと（Q146）を明記する |
