@@ -483,12 +483,18 @@ func claimTimeouts(definition claimDefinition, settings map[string]string, enfor
 
 // claimWorkspace inherits the task's latest active/retained workspace for
 // mode=continue, otherwise creates <workspaceRoot>/<id> (spec 04 3.3 step 4).
+// Only a workspace whose creating Execution started a stage is inherited: the
+// Runner creates the directory in the first stage, so a creator that ended
+// before any stage (interrupted, cancelled while claimed) left nothing on the
+// Runner, and inheriting it fails every continue retry with workspace_missing
+// (task-005, 2026-11-29).
 func claimWorkspace(ctx context.Context, tx *sql.Tx, input ClaimInput, c *pendingCandidate) (ClaimWorkspace, error) {
 	var w ClaimWorkspace
 	if c.mode == model.ModeContinue {
-		err := tx.QueryRowContext(ctx, `SELECT id, path FROM task_workspaces
-			WHERE task_id = ? AND status IN ('active', 'retained')
-			ORDER BY created_at DESC, rowid DESC LIMIT 1`, c.taskID).Scan(&w.ID, &w.Path)
+		err := tx.QueryRowContext(ctx, `SELECT w.id, w.path FROM task_workspaces w
+			WHERE w.task_id = ? AND w.status IN ('active', 'retained')
+			AND EXISTS (SELECT 1 FROM stage_runs s WHERE s.execution_id = w.created_by_execution_id)
+			ORDER BY w.created_at DESC, w.rowid DESC LIMIT 1`, c.taskID).Scan(&w.ID, &w.Path)
 		if err == nil {
 			return w, nil
 		}

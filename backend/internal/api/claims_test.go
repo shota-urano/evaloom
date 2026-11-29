@@ -664,6 +664,7 @@ func TestClaimWorkspaceContinueAndFresh(t *testing.T) {
 	created := createClaimTask(t, f, "project-a", "workspace")
 	status, body := requestClaim(t, f, token)
 	first := requireClaim(t, status, body)
+	startedStage(t, f, first.Execution.ID)
 	for i, mode := range []string{"continue", "fresh"} {
 		setExecutionState(t, f, first.Execution.ID, "failed")
 		if _, err := f.db.Exec(`UPDATE tasks SET status = 'queued' WHERE id = ?`, created.ID); err != nil {
@@ -684,6 +685,55 @@ func TestClaimWorkspaceContinueAndFresh(t *testing.T) {
 		inherited := job.Workspace.ID == first.Workspace.ID && !job.Workspace.Created && job.Workspace.Path == first.Workspace.Path
 		if (mode == "continue") != inherited || (mode == "fresh" && !job.Workspace.Created) {
 			t.Fatalf("mode=%s workspace=%+v first=%+v", mode, job.Workspace, first.Workspace)
+		}
+		first = job
+	}
+}
+
+// startedStage records that the Runner started a stage of the Execution, so
+// its workspace directory exists on the Runner.
+func startedStage(t *testing.T, f *authFixture, executionID string) {
+	t.Helper()
+	if _, err := f.db.Exec(`INSERT INTO stage_runs (id, execution_id, stage, attempt, status, started_at)
+		VALUES (?, ?, 'work', 1, 'failed', '2027-01-01T00:00:00Z')`, "01JSTAGE"+executionID[8:], executionID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A continue retry does not inherit a workspace whose creating Execution
+// ended before any stage: the Runner never made the directory, so the retry
+// gets a new one instead of failing with workspace_missing (task-005,
+// 2026-11-29: interrupted while claimed, then every continue retry failed).
+func TestClaimContinueSkipsWorkspaceNeverCreated(t *testing.T) {
+	f, token, _ := claimFixture(t)
+	created := createClaimTask(t, f, "project-a", "never-created")
+	status, body := requestClaim(t, f, token)
+	first := requireClaim(t, status, body)
+	setExecutionState(t, f, first.Execution.ID, "interrupted")
+	if _, err := f.db.Exec(`UPDATE tasks SET status = 'queued' WHERE id = ?`, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE task_workspaces SET status = 'retained'`); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		if _, err := f.db.Exec(`INSERT INTO executions (id, task_id, seq, mode, status, created_at) VALUES (?, ?, ?, 'continue', 'pending', '2027-01-01T00:00:00Z')`,
+			fmt.Sprintf("01JNEVER%018d", i), created.ID, i+2); err != nil {
+			t.Fatal(err)
+		}
+		status, body = requestClaim(t, f, token)
+		job := requireClaim(t, status, body)
+		if i == 0 && (!job.Workspace.Created || job.Workspace.ID == first.Workspace.ID) {
+			t.Fatalf("inherited a workspace that was never created: %+v first=%+v", job.Workspace, first.Workspace)
+		}
+		if i == 1 && (job.Workspace.Created || job.Workspace.ID != first.Workspace.ID) {
+			// The new workspace's creator started a stage, so it is inherited.
+			t.Fatalf("workspace=%+v want %s", job.Workspace, first.Workspace.ID)
+		}
+		startedStage(t, f, job.Execution.ID)
+		setExecutionState(t, f, job.Execution.ID, "failed")
+		if _, err := f.db.Exec(`UPDATE tasks SET status = 'queued' WHERE id = ?`, created.ID); err != nil {
+			t.Fatal(err)
 		}
 		first = job
 	}
