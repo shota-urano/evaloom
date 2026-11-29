@@ -72,6 +72,10 @@ func (r Request) Validate() error {
 	if r.Task.Source.Kind == model.SourceLinear && (r.Task.Source.Identifier == nil || r.Task.Source.URL == nil) {
 		return fmt.Errorf("task.source: linear source requires identifier and url")
 	}
+	// Spec 20: a program task names its program client ID and has no URL.
+	if r.Task.Source.Kind == model.SourceProgram && (r.Task.Source.Identifier == nil || r.Task.Source.URL != nil) {
+		return fmt.Errorf("task.source: program source requires identifier and null url")
+	}
 	if err := r.Route.Kind.Validate(); err != nil {
 		return err
 	}

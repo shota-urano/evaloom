@@ -438,17 +438,21 @@ func markClaimed(ctx context.Context, tx *sql.Tx, input ClaimInput, c *pendingCa
 }
 
 func readClaimTask(ctx context.Context, tx *sql.Tx, taskID string, out *contract.RequestTask) error {
-	var identifier, url sql.NullString
+	var identifier, url, programClient sql.NullString
 	err := tx.QueryRowContext(ctx, `SELECT t.id, t.title, t.body, t.acceptance_criteria, t.source,
-		l.issue_identifier, l.issue_url
+		l.issue_identifier, l.issue_url, t.program_client_id
 		FROM tasks t LEFT JOIN linear_issue_links l ON l.task_id = t.id WHERE t.id = ?`, taskID).
-		Scan(&out.ID, &out.Title, &out.Body, &out.AcceptanceCriteria, &out.Source.Kind, &identifier, &url)
+		Scan(&out.ID, &out.Title, &out.Body, &out.AcceptanceCriteria, &out.Source.Kind, &identifier, &url, &programClient)
 	if err != nil {
 		return err
 	}
-	// contract 6.1: manual sources carry null identifier and url.
-	if out.Source.Kind == model.SourceLinear && identifier.Valid {
+	// contract 6.1: manual sources carry null identifier and url; a program
+	// source carries its program client ID and a null url (spec 20).
+	switch {
+	case out.Source.Kind == model.SourceLinear && identifier.Valid:
 		out.Source.Identifier, out.Source.URL = &identifier.String, &url.String
+	case out.Source.Kind == model.SourceProgram && programClient.Valid:
+		out.Source.Identifier = &programClient.String
 	}
 	return nil
 }
