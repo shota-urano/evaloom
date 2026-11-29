@@ -140,3 +140,50 @@ func TestUnbuildableRequestFailsExecutionThroughControlPlane(t *testing.T) {
 		t.Fatalf("failed prepare runs=%d err=%v", runs, err)
 	}
 }
+
+// A continue claim whose inherited workspace is not on the Runner fails with
+// config_error and the reason in executions.error_message (task-005 retries,
+// 2026-11-29, failed with an empty message).
+func TestMissingInheritedWorkspaceReasonReachesExecution(t *testing.T) {
+	f := newLogControlPlane(t)
+	r, err := New(f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, claim, _, _ := taskLinksFixture(t, nil, "title", "body", "")
+	claim.Execution.ID, claim.Execution.TaskID, claim.Task.ID = logExecution, "task-001", "task-001"
+	r.dataDir = channelDirectory(t)
+	claim.Workspace.Path = filepath.Join(r.workspaceRoot, claim.Workspace.ID) // never created
+	claim.Workspace.Created = false
+	if _, err := f.db.Exec(`UPDATE harness_profiles SET definition=? WHERE id='fixture-profile'`, string(claim.Profile.Definition)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.Exec(`UPDATE executions SET status='claimed',profile_id='fixture-profile',profile_commit_sha=? WHERE id=?`, claim.Profile.CommitSHA, logExecution); err != nil {
+		t.Fatal(err)
+	}
+	config := f.config
+	state := t.TempDir()
+	config.Container.RuntimePath = filepath.Join(state, "runtime")
+	if err := os.WriteFile(config.Container.RuntimePath, []byte("#!/bin/sh\nexit 99\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	err = r.ExecuteClaim(t.Context(), config, claim, func(c WorkAdapterConfig) *adapter.Registry {
+		adapters := &adapter.Registry{}
+		if err := adapters.Register("codex", codex.New(codex.Config{Launch: c.Launch, ResolveConfig: c.ResolveConfig,
+			ResolveAuthentication: c.ResolveAuthentication, ResolveToolPermissions: c.ResolveToolPermissions, CancelGrace: c.CancelGrace})); err != nil {
+			t.Fatal(err)
+		}
+		return adapters
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var status, errorClass, message string
+	if err := f.db.QueryRow(`SELECT status,error_class,coalesce(error_message,'') FROM executions WHERE id=?`, logExecution).
+		Scan(&status, &errorClass, &message); err != nil {
+		t.Fatal(err)
+	}
+	if status != "failed" || errorClass != "config_error" || message != "runner: inherited workspace is missing: "+claim.Workspace.Path {
+		t.Fatalf("execution=%s/%s message=%q", status, errorClass, message)
+	}
+}

@@ -204,6 +204,17 @@ func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile Lo
 				code = "workspace_missing"
 			}
 			outcome.RunnerError = &code
+			// The reason reaches executions.error_message through the stage log
+			// (stream=runner, "<code>: "), as for every Runner-decided failure.
+			reason := stageFailureReason(err)
+			if errors.Is(err, errWorkspaceMissing) {
+				reason += ": " + claim.Workspace.Path
+			}
+			if services.Reporter == StageReporter(runner) {
+				if noteErr := runner.noteRunnerFailure(reportCtx, claim.Execution.ID, stage, code+": "+reason); noteErr != nil {
+					return errors.Join(err, noteErr)
+				}
+			}
 		} else if err := ctx.Err(); err != nil {
 			code := stageInterruption(err)
 			outcome.RunnerError = &code

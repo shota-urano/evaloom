@@ -213,7 +213,7 @@ Project が持つのは、vision.md 4章の6項目だけとする（本人決定
 | created_by_execution_id | TEXT FK→executions | |
 | created_at / cleaned_at | TEXT | |
 
-- mode=`continue` は同じタスクの最新の `active` / `retained` の行を引き継ぎ、mode=`fresh` は新しい行を作る。保持期間と削除は Q121。
+- mode=`continue` は同じタスクの最新の `active` / `retained` の行（作った Execution が段を1つ以上始めたもの、04 の 3.3）を引き継ぎ、mode=`fresh` は新しい行を作る。保持期間と削除は Q121。
 
 #### stage_runs（段の実行）
 

@@ -85,7 +85,7 @@ Runner は空きがあるときに claim を呼ぶ。要求の本文には、Run
    - route_kind、project_id、harness_id を書く。
    - Profile は Project なら projects.profile_id、スペシャルハーネスなら harnesses.default_profile_id とし、profile_id、profile_version、profile_commit_sha、contract_version を書く。
    - 渡す値は Project なら projects.params、スペシャルハーネスなら `{}` とし、params に書く。Profile が `params.schema` を持つなら、ここで形を確かめる（Q115）。
-   - 作業領域を決める。mode=`continue` なら、同じタスクの最新の `active` / `retained` の task_workspaces の行を引き継ぐ。無ければ、または mode=`fresh` なら、新しい行を作る（path は `<workspaceRoot>/<task_workspaces.id>`、status=`active`）。workspace_id を書く。
+   - 作業領域を決める。mode=`continue` なら、同じタスクの最新の `active` / `retained` の task_workspaces の行を引き継ぐ。ただし、その行を作った Execution が段を1つも始めていなければ引き継がない（Runner は最初の段でディレクトリを作るので、Runner に作業領域が無い。2026-11-29 の task-005）。無ければ、または mode=`fresh` なら、新しい行を作る（path は `<workspaceRoot>/<task_workspaces.id>`、status=`active`）。workspace_id を書く。
 5. 選んだ Execution が再開するもの（resume_stage がある）なら、版、渡す値、作業領域は固定済みの値を使い、書き換えない。task_workspaces の行が `cleaned` なら、Execution を `blocked`（cause=`workspace_missing`）にして、次の候補を見る。
 6. status を `claimed`、runner_id と claimed_at を書き、タスクを `running` にする。
 7. 3.3.1 の応答を返す。

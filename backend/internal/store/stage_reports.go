@@ -457,7 +457,11 @@ func finishStage(ctx context.Context, tx *sql.Tx, e *reportExecution, in StageFi
 			})
 			return finishOutcome{runStatus: model.StageBlocked, next: stop()}, err
 		}
-		err := failExecution(ctx, tx, e, model.ErrorConfig, nil)
+		message, err := runnerFailureMessage(ctx, tx, e.id, in.Stage, in.Attempt, in.RunnerError)
+		if err != nil {
+			return finishOutcome{}, err
+		}
+		err = failExecution(ctx, tx, e, model.ErrorConfig, message)
 		return finishOutcome{runStatus: model.StageFailed, errorClass: model.ErrorConfig, next: stop()}, err
 	default:
 		class := model.ErrorClass(in.RunnerError)
