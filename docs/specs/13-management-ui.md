@@ -1,6 +1,6 @@
 ---
 status: confirmed
-confirmed_rev: a095baa
+confirmed_rev: 6f6838e
 written: 2026-11-10
 範囲: 管理画面（ログイン、Dashboard、本人の判断待ち、Projects、振り分けの表、スペシャルハーネスと版、記録の一覧、Tasks、Settings）、SSE によるログ表示
 ---
@@ -59,7 +59,7 @@ written: 2026-11-10
 | スペシャルハーネス登録・編集 | ID、名前、リポジトリの URL、ローカルの複製のパス、既定の版（直接振り分けたタスクで使う版）、直接振り分けたタスクで承認を省く操作（既定の版が `waivable: true` と宣言した操作だけをチェックボックスで並べる。足すときは 3.5 と同じ確認ダイアログ、Q113、Q165） | `POST /api/harnesses`, `PATCH /api/harnesses/{id}` | 16.3 |
 | スペシャルハーネス詳細 | 3.7。版の一覧と登録、版ごとの宣言 | `GET /api/harness-profiles`, `GET /api/harness-profiles/{id}`, `POST /api/harness-profiles` | 16.3 |
 | 記録の一覧 | 3.8。スペシャルハーネスごとの記録と削除 | `GET /api/harnesses/{id}/records`, `DELETE /api/harness-records/{id}` | 契約 9章 |
-| Tasks 一覧 | タスク、状態、振り分け先、最新の Execution、外に出したもの（`outputs`）へのリンク、Linear の識別子。状態と振り分け先で絞り込み | `GET /api/tasks` | 16.4 |
+| Tasks 一覧 | タスク、状態、振り分け先、作られた所（手動・Linear・プログラム）、最新の Execution、外に出したもの（`outputs`）へのリンク、Linear の識別子。source=`program` のタスクは「プログラム（client ID）」と出す（[`20-program-intake.md`](./20-program-intake.md)）。状態と振り分け先で絞り込み | `GET /api/tasks` | 16.4 |
 | タスク作成 | 振り分け先（Project かスペシャルハーネスの一方）、件名、本文、受け入れ条件 | `POST /api/tasks` | 16.4、requirements 8.1 |
 | タスク詳細 | 3.3 | 3.3 | 16.4 |
 | Settings | 全体設定（[`02-data-model.md`](./02-data-model.md) 3.8 のキー）、同時実行の上限（表示のみ）、Runner 一覧、Global Context（表示のみ） | `GET/PATCH /api/settings`, `GET /api/runners` | 16.8 |
@@ -72,7 +72,7 @@ Dashboard の通知失敗の一覧には、Execution の無い契機の Linear �
 
 | 区画 | 内容 |
 |---|---|
-| 概要 | 件名、本文、受け入れ条件、状態、振り分け先（Project かスペシャルハーネス）、Linear の Issue へのリンク、外に出したもの（最新の Execution の `outputs` の `label` と `url`）、開いている判断待ちへのリンク |
+| 概要 | 件名、本文、受け入れ条件、状態、振り分け先（Project かスペシャルハーネス）、作られた所（手動・Linear・「プログラム（client ID）」）、Linear の Issue へのリンク、外に出したもの（最新の Execution の `outputs` の `label` と `url`）、開いている判断待ちへのリンク |
 | Execution 履歴 | 1タスクに複数。seq、mode（`continue` / `fresh`）、状態、再開した段（resume_stage）、スペシャルハーネスの版と commit、契約の版、渡した値、開始・終了時刻、エラー分類 |
 | 段の結果 | 選んだ Execution の stage_runs（段、attempt、状態、エラー分類、開始・終了時刻）。結果 JSON の `message` と `summary` |
 | ログ | 選んだ Execution のログを SSE で表示する。実行中は追記し、終了後は保存済みログを表示する。stream（`prepare` / `work` / `check` / `publish` / `runner`）で切り替える |
@@ -222,6 +222,8 @@ Project が持つのは次の6項目だけである（vision.md 4章、本人決
   - 受け入れ基準: 振り分け先の Profile が required のとき受け入れ条件が空だと送信できない; 二重クリックでタスクが2件にならない; 状態と振り分け先で絞り込める; 一覧に outputs のリンクと Linear の識別子が出る
 - [ ] [Frontend] タスク詳細（Execution 履歴、段の結果、SSE ログ、確かめた結果、承認、固定した文脈、成果物、中止・再実行）
   - 受け入れ基準: 実行中のログが逐次表示される; 再接続で欠けなく続きが表示される; ログを prepare・work・check・publish・runner で切り替えられる; 再実行で新しい Execution が履歴に増える; outputs の label と url が出る; 開いている判断待ちへのリンクが出る
+- [ ] [Backend] [Frontend] タスクの作られた所の表示（3.2 の Tasks 一覧、3.3 の概要。[`20-program-intake.md`](./20-program-intake.md)）
+  - 受け入れ基準: GET /api/tasks と GET /api/tasks/{id} が source を返し、source=program のときだけ programClientId を返す（01 の 5.1）; 一覧と詳細で手動・Linear・「プログラム（client ID）」が出る; source=program のタスクで Linear の Issue の欄に null や undefined の文字が出ない
 - [ ] [Frontend] Dashboard と Settings
   - 受け入れ基準: Runner の online / offline、実行中・待機中のタスクの件数、判断待ちの件数（種類ごと）が表示される; Linear の照会が続けて失敗しているとき、失敗の分類と最後に成功した時刻が出る; GET /api/linear/status の routingRunnerProblem が null でないとき、振り分けの提案を動かす Runner が無いことと理由（未設定・Runner が無い・offline）が出る（15 の6章、Q229）; 同時実行の上限が表示されるが変更できない; Settings で 02 の 3.8 のキーを表示・変更でき、未知のキーは送れない
 - [ ] [Frontend] 通知失敗の一覧に linear_outbox の行（executionId が null、outboxId あり、channel=linear の reason）を表示する
