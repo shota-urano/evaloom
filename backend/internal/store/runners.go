@@ -14,7 +14,9 @@ var ErrHeartbeatExecutionOwner = errors.New("heartbeat execution does not belong
 
 // Heartbeat validates ownership before recording liveness and reading pending
 // cancellation instructions in one transaction. A changed, known boot identity
-// interrupts all active owned Executions in that same transaction.
+// interrupts all active owned Executions in that same transaction, and owned
+// claimed Executions missing from runningIDs for UnreportedClaimGrace are
+// interrupted too.
 // Unknown IDs are also denied;
 // terminal reports can race a heartbeat and are harmless, but are not renewed.
 func Heartbeat(ctx context.Context, db *sql.DB, runnerID, bootID string, runningIDs []string) ([]string, error) {
@@ -67,7 +69,14 @@ func HeartbeatWithProposals(ctx context.Context, db *sql.DB, runnerID, bootID st
 			return reply, err
 		}
 	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	at := time.Now().UTC()
+	// A claimed Execution the Runner does not report as running is not being
+	// executed (lost claim response, or a job that ended before any stage was
+	// reported). Interrupt it after the grace period (spec 04 3.9.1).
+	if err := interruptUnreportedClaimsTx(ctx, tx, runnerID, runningIDs, at); err != nil {
+		return reply, err
+	}
+	now := at.Format(time.RFC3339Nano)
 	if _, err := tx.ExecContext(ctx, `UPDATE runners SET status = 'online', last_heartbeat_at = ?, boot_id = ? WHERE id = ?`, now, bootID, runnerID); err != nil {
 		return reply, err
 	}

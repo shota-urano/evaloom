@@ -26,6 +26,11 @@ import (
 type LogArtifact struct {
 	ID, ExecutionID, RouteProposalID, Stage, Kind, Name, Path string
 	Redacted                                                  bool
+	// Data is sent instead of the file at Path when Path is empty. Only the
+	// Runner's own placeholder requests use it (a stage ended before it
+	// started, spec 05 6), so they reach the Control Plane even when the
+	// Runner cannot write its data directory.
+	Data []byte
 }
 
 type ArtifactRegistrar interface {

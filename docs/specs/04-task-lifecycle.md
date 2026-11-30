@@ -342,6 +342,23 @@ Runner は起動のたびに新しい起動 ID（bootId）を作り、最初の 
 - 回収では `status_changed` イベントと `system` の `execution.interrupt` の監査ログを記録する。理由は `runner_boot_changed` または `runner_heartbeat_lost`。同じ理由を error_message に保存する。途絶の経路では Runner を `offline` にする。
 - heartbeat の保存・回収・イベント・監査ログ・通知の要求は同じトランザクションで処理する。DB のエラーでは全部の更新を取り消す。起動時の回収に失敗した場合はログに残し、30秒後に回収を再試行する。Execution は再実行しない。
 
+#### 3.9.1 Runner が動かしていない claimed の Execution の回収（2026-11-30 本人決定、USL-333）
+
+Runner は claim の応答を受け取るとすぐ、その Execution を heartbeat の `runningExecutionIds` に入れ、段の報告を終えるまで入れ続ける（[`05-runner.md`](./05-runner.md) 3.2）。それでも次の経路では、Runner がジョブを持たないまま Execution が `claimed` に残る。
+
+- claim の応答が Runner に届かなかった（Control Plane はコミットしてから応答する。Runner の HTTP のタイムアウトは5秒）
+- 最初の段の `stage_started` が 4xx で断られた（Runner は報告できない）
+- そのほか、Runner が段を報告せずにジョブを終えた
+
+そこで Control Plane は、heartbeat を受けるたびに、同じトランザクションで次の Execution を `interrupted` にする。
+
+1. 対象は、heartbeat を送った Runner の Execution のうち、status が `claimed` で、`runningExecutionIds` に含まれず、claimed_at から60秒以上たったもの。claimed_at が読めないものも対象にする。
+2. 扱いは 3.9 の3〜6と同じにする（error_class は `interrupted`、タスクは `failed`、作業領域は `retained`、失敗の通知を要求し、再実行しない）。`status_changed` イベントと `system` の `execution.interrupt` の監査ログを記録し、理由 `runner_not_running_claimed_execution` を error_message に保存する。
+3. `claimed` より先の状態（段を始めた Execution）は対象にしない。段の報告で終わるためである。
+4. 60秒は実装の値（`store.UnreportedClaimGrace`）で、既定は60秒。Runner の heartbeat と claim の間隔（5秒）と HTTP のタイムアウト（5秒）より十分に長く、claim の直後の heartbeat との行き違いでは回収しない。
+
+heartbeat が止まった Runner の Execution は、この見回りでは回収しない（3.9 の1・2で回収する）。
+
 ### 3.10 再実行（`POST /api/tasks/{id}/retry`）
 
 入力は `mode`（`continue` / `fresh`）。`fresh` は本人が明示的に最初からやり直す場合だけに使う（requirements 8.5）。
@@ -363,6 +380,7 @@ Runner は起動のたびに新しい起動 ID（bootId）を作り、最初の 
 | 上限を超えたとき | `queued` で待つ | requirements 8.7 |
 | 自動リトライ | 0回 | requirements 8.3 |
 | 再起動で中断した Execution | `interrupted`。タスクは `failed`。作業領域は保持 | requirements 8.3、契約 10.3 |
+| Runner が動かしていない claimed の Execution | heartbeat の `runningExecutionIds` に無く、claim から60秒たったら `interrupted`（3.9.1） | 2026-11-30 本人決定 |
 | Profile・渡す値・作業領域の固定 | claim の時点で Execution に固定。再開でも変えない | requirements 8.3、契約 10.3 |
 | 本人の判断の場所 | 管理画面だけ（owner_decisions） | 本人決定 3 |
 | Collaboration Mode | `solo` だけ | requirements 8.2 |

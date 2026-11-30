@@ -52,6 +52,7 @@ loop:
 
 - Runner 側でも、同時に動かす Execution と提案を合わせて2本までに制限する。同時実行の制御の正本は Control Plane の claim（[`04-task-lifecycle.md`](./04-task-lifecycle.md) 3.3）で、Runner 側の制限は二重の防御である。
 - heartbeat と claim の間隔、強制終了までの猶予は実装の定数とする。heartbeat 途絶とみなす時間は 04 の 3.9 の30秒。
+- claim した Execution は、応答を受け取った時点から、そのジョブが終わるまで heartbeat の `runningExecutionIds` に入れる。Control Plane は、ここに無い `claimed` の Execution を claim から60秒で `interrupted` にする（04 の 3.9.1）。
 
 ### 3.3 段の枠
 
@@ -172,6 +173,7 @@ Runner はスペシャルハーネスのリポジトリに書き込まない。`
 
 - heartbeat の応答に中止の指示があれば、動いている段をタイムアウトと同じ手順で止め、`runnerError` を `cancelled` にして報告する（契約 10.1）。
 - publish の段の通話口は、中止の指示を受けた後の `authorize` に Control Plane の応答（`cancelled`）を返す。段が `cancel_check` で中止を知って自分で終えた場合は、段の結果 JSON（`errorClass: "cancelled"`）をそのまま送る。
+- 段を始める前（Profile の読み出し中、段と段の間）に中止の指示が来た場合は、次に始めるはずだった段を、中身を動かさずに `cancelled` で終える（6章の「段を始める前の失敗の報告」）。Runner 自身が止まるために段を始めずに終える場合は報告しない。次の起動の最初の heartbeat で Control Plane が `interrupted` にする（04 の 3.9）。
 
 どちらの場合も作業領域は削除せずに残す。
 
@@ -275,6 +277,10 @@ heartbeat の要求と応答は次のとおりとする。
 | 宣言した鍵が保管に無い、`write` の鍵を prepare に求めた | 段を始めずに `config_error` |
 | 作業領域のパスが `workspaceRoot` の外に解決される | 段を始めずに `config_error` |
 | claim の中身から段の要求 JSON（契約 6.1）を組み立てられない（知らない出どころ・振り分け先、契約に合わない値） | 段の中身を動かさずに `config_error`。`stage_started` には失敗を書いた代わりの要求を登録し、理由を段のログ（stream=`runner`、`config_error: ` で始まる1行）に残してから `stage_finished` を送る。Execution を claimed のまま残さない（2026-11-29 の task-005） |
+| claim の再開の情報が読めない・矛盾する（`resume` の段が work と publish 以外、`execution.resumeStage` と食い違う、`completedStages` が不正） | 段を始める前の失敗の報告で `config_error`。報告する段は `execution.resumeStage`（無ければ Profile の最初の段）。理由は `runner could not resume the stage: ` で始まる（USL-333） |
+| 段を始める前に中止の指示が来た（3.10） | 段を始める前の失敗の報告で `cancelled`。理由は `runner stopped before the stage started: ` で始まる。Runner 自身が止まる場合は報告しない（USL-333） |
+| 段の要求を Runner のデータディレクトリに保存できない | 段を始める前の失敗の報告で `config_error`。理由は `runner could not save the stage request: ` で始まる（USL-333） |
+| 成果物の登録か `stage_started` が 4xx で断られた | 段を始められないので Runner は報告できない。再送せずにジョブを終え、heartbeat の `runningExecutionIds` から外す。`claimed` のままなら Control Plane が60秒で `interrupted` にする（04 の 3.9.1） |
 | 引き継ぐ作業領域が無い | 再開なら Control Plane が `blocked`（`workspace_missing`）、最初から始める Execution なら `config_error`（3.5）。どちらも理由（`workspace_missing: ` で始まる1行、作業領域のパス付き）を段のログ（stream=`runner`）に残し、最初から始める Execution では executions.error_message に入る |
 | Sandbox の作成の失敗 | `sandbox_error` |
 | プログラムの段の結果のファイルが無い・JSON として読めない | `contract_error`（終了コードにかかわらず、契約 6.4） |
@@ -283,6 +289,8 @@ heartbeat の要求と応答は次のとおりとする。
 | ログ送信の失敗 | ファイルへの書き込みは続け、後で再送する |
 | 成果物の登録の失敗 | ローカルのファイルを残し、同じ `artifactId` で後で再送する |
 | Runner 自身の異常終了 | 再起動の後の最初の heartbeat で Control Plane が `interrupted` にする |
+
+段を始める前の失敗の報告（2026-11-30 本人決定、USL-333）: 段の中身を動かさずに、`stage_started` に失敗を書いた代わりの要求（`stage`・`runnerError`・`message`）を登録し、理由を段のログ（stream=`runner`、`<runnerError>: ` で始まる1行）に残してから、その `runnerError` で `stage_finished` を送る。代わりの要求はデータディレクトリに保存せず、メモリから送る（ディスクに書けない Runner でも報告できるようにするため）。理由のログを送れなくても `stage_finished` は送る。Control Plane は理由を executions.error_message に入れ、Execution を終える。これにより、段を始める前の失敗で Execution が `claimed` のまま残らない。
 
 ## 7. スコープ外
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,30 +19,47 @@ import (
 
 var _ StageReporter = (*Runner)(nil)
 
+// errStageRequestNotSaved is a StartStage failure on the Runner's own disk,
+// before anything reached the Control Plane. The caller ends the stage with
+// config_error through a placeholder request held in memory (spec 05 6).
+var errStageRequestNotSaved = errors.New("runner: could not save the stage request")
+
 // StartStage registers the request before starting the stage (spec 04 3.4.1).
 // Both deliveries retain their identities across transport failures, so losing
-// an acknowledgement cannot allocate another attempt or rerun a stage.
+// an acknowledgement cannot allocate another attempt or rerun a stage. A 4xx
+// answer to either delivery is returned without retrying.
 func (runner *Runner) StartStage(ctx context.Context, id string, stage model.Stage, request []byte) (int, error) {
+	return runner.startStage(ctx, id, stage, request, false)
+}
+
+// startStage with inMemory sends request without saving it under the data
+// directory. It is used only for placeholders of stages that end before they
+// start, which are never read back by the Runner.
+func (runner *Runner) startStage(ctx context.Context, id string, stage model.Stage, request []byte, inMemory bool) (int, error) {
 	if err := validateStageReportIdentity(id, stage); err != nil {
 		return 0, err
 	}
-	directory := filepath.Join(runner.dataDir, "artifacts")
-	if err := os.MkdirAll(directory, 0700); err != nil {
-		return 0, fmt.Errorf("runner: create request artifact directory failed")
-	}
 	artifactID := ulid.Make().String()
-	path := filepath.Join(directory, artifactID)
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return 0, fmt.Errorf("runner: create request artifact failed")
+	artifact := LogArtifact{ID: artifactID, ExecutionID: id, Stage: string(stage),
+		Kind: "request_json", Name: "request.json", Data: request}
+	if !inMemory {
+		directory := filepath.Join(runner.dataDir, "artifacts")
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			return 0, fmt.Errorf("%w: create request artifact directory failed", errStageRequestNotSaved)
+		}
+		path := filepath.Join(directory, artifactID)
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return 0, fmt.Errorf("%w: create request artifact failed", errStageRequestNotSaved)
+		}
+		_, writeErr := file.Write(request)
+		closeErr := file.Close()
+		if writeErr != nil || closeErr != nil {
+			return 0, fmt.Errorf("%w: save request artifact failed", errStageRequestNotSaved)
+		}
+		artifact.Path, artifact.Data = path, nil
 	}
-	_, writeErr := file.Write(request)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		return 0, fmt.Errorf("runner: save request artifact failed")
-	}
-	if err := runner.deliverArtifact(ctx, LogArtifact{ID: artifactID, ExecutionID: id, Stage: string(stage),
-		Kind: "request_json", Name: "request.json", Path: path}); err != nil {
+	if err := runner.deliverArtifactUntil(ctx, artifact, true); err != nil {
 		return 0, err
 	}
 	input := struct {
