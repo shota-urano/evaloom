@@ -1,6 +1,6 @@
 ---
 status: confirmed
-confirmed_rev: 0ad23d9
+confirmed_rev: 68c6eb0
 written: 2026-11-10
 範囲: 手動タスク作成、タスクと Execution の状態遷移、claim と同時実行制御、段の報告、本人の判断の後の再開、中止、再起動時の回収、再実行
 ---
@@ -50,6 +50,8 @@ claim の応答と工程内報告にあった開発の項目（worktree、テス
 3. audit_logs（`task.create`）と execution_events（`status_changed`）に記録する。
 
 手動のタスクは振り分けの提案（`routing`）を通らない。本人が振り分け先を選んで作るためである。受け入れ条件の無い入力は API で止める。保留（02 の 5.7）は Linear から来たタスクだけの扱いである（[`15-linear-intake.md`](./15-linear-intake.md)）。
+
+外のプログラムからのタスク作成（`POST /api/programs/tasks`、source=`program`）は [`20-program-intake.md`](./20-program-intake.md) 4.4 で定める。振り分け先は鍵に登録したものを使い、入力の検証と、作ったあとの Execution・状態の扱いは本節と同じにする。振り分けの提案と保留は通らない。
 
 ### 3.2 タスク状態の遷移
 

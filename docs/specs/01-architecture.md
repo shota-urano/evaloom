@@ -1,6 +1,6 @@
 ---
 status: confirmed
-confirmed_rev: f1df129
+confirmed_rev: f485e03
 written: 2026-11-10
 範囲: 整合性アンカー。構成要素・段ごとの Sandbox・鍵の保管・プロセス配置・権限境界・認証・API 一覧と共通規約
 ---
@@ -148,6 +148,13 @@ Runner 用の認証は次のとおりとする（Q3 の案）。
 - Runner トークンでは Runner 用 API だけを呼べる。本人用 API は呼べない。逆も同じ。
 - Runner は、自分が claim した Execution と振り分けの提案についてだけ報告できる。
 
+プログラム用の認証は次のとおりとする（2026-11-28 決定、[`20-program-intake.md`](./20-program-intake.md) 4.1〜4.3）。
+
+- 外のプログラム（最初は brain-harness）がタスクを頼み、結果を取り出すための3つ目の認証区分。鍵は Mac mini 上の `evaloomd client register` で発行し、Control Plane にはハッシュだけを保存する。鍵は発行時に一度だけ表示する。管理画面からは発行しない。
+- プログラム用の鍵ではプログラム用 API（5.5）だけを呼べる。本人用 API と Runner 用 API は呼べない。本人のセッションと Runner のトークンでもプログラム用 API は呼べない（403）。
+- プログラム用 API は Host が `127.0.0.1:<port>` の要求だけを受け付ける。`-remote-host` の名前（18 の 3.2）、`Origin` ヘッダのある要求、中継の目印のヘッダのある要求は拒否する（403）。
+- 鍵1つは、登録した振り分け先1つにだけ仕事を頼める。受け付ける上限は 20 の 4.6。
+
 ### 3.7 Fail Closed
 
 認証・入力検証・状態遷移の前提確認のどれかに失敗したら、副作用のある処理を行わない（requirements 15.1）。権限と状態は、要求を受けた時点と、副作用のある処理を実際に行う直前の両方で確認する（requirements 15.3）。出す段の直前の問い合わせに Control Plane が答えられないとき、Runner は段に `allowed: false`（`unavailable`）を返す（契約 7.4）。
@@ -198,9 +205,9 @@ Runner 用の認証は次のとおりとする（Q3 の案）。
 | GET | /api/harness-profiles/{id} | Profile 詳細（定義の全文、宣言した段・承認・鍵の名前） | 03 |
 | GET | /api/harnesses/{id}/records | スペシャルハーネスの記録の一覧 | 19 |
 | DELETE | /api/harness-records/{id} | 記録を消す（次の仕事に渡さない） | 19 |
-| GET | /api/tasks | タスク一覧 | 04 |
+| GET | /api/tasks | タスク一覧。各タスクに作られた所 `source`（`manual` / `linear` / `program`）と、source=`program` のときだけ `programClientId` を返す（13 の 3.2） | 04 |
 | POST | /api/tasks | 手動タスク作成。振り分け先は `projectId` か `harnessId` のどちらか一方 | 04 |
-| GET | /api/tasks/{id} | タスク詳細（Execution 一覧を含む） | 04 |
+| GET | /api/tasks/{id} | タスク詳細（Execution 一覧を含む）。一覧と同じく `source` と `programClientId` を返す | 04 |
 | POST | /api/tasks/{id}/cancel | タスク中止 | 04 |
 | POST | /api/tasks/{id}/retry | 再実行（新しい Execution を作成）。`mode` で `continue` / `fresh` を選ぶ | 04 |
 | GET | /api/decisions | 本人の判断待ちの一覧（`?status=open` が既定。`?kind=` で絞り込み） | 04、13 |
@@ -262,11 +269,11 @@ Runner 用の認証は次のとおりとする（Q3 の案）。
 |---|---|---|
 | 400 | `validation_failed` | 入力検証の失敗 |
 | 401 | `unauthenticated` | 認証情報が無い・無効 |
-| 403 | `forbidden` | 認証区分が違う、CSRF 検証失敗、Host / Origin 不一致、Runner が持っていない Execution への報告 |
+| 403 | `forbidden` | 認証区分が違う、CSRF 検証失敗、Host / Origin 不一致、Runner が持っていない Execution への報告、プログラム用 API への中継された要求（20 の 4.2） |
 | 404 | `not_found` | 対象が無い |
 | 409 | `conflict` | 状態遷移として許されない操作、判断済みの判断待ちへの回答、版の重複登録、ラベルの重複 |
 | 422 | `precondition_failed` | 前提条件の不成立（回答の basis が行と違う、渡す値が Profile のスキーマに合わない、省けない承認を省く設定に入れた、Profile の段の宣言が全体設定の上限を超える） |
-| 429 | `too_many_requests` | ログインの続けての失敗の抑止中（18 の 3.4） |
+| 429 | `too_many_requests` | ログインの続けての失敗の抑止中（18 の 3.4）、プログラム用 API の上限を超えた（20 の 4.6） |
 | 500 | `internal` | 想定外のエラー。詳細はログにだけ残す |
 
 **ページネーション**: 一覧 API は `?limit=`（既定 50、上限 200）と `?cursor=` を受け、応答に `nextCursor` を返す。
@@ -284,6 +291,16 @@ Runner 用の認証は次のとおりとする（Q3 の案）。
 ### 5.4 SSE イベント
 
 `GET /api/executions/{id}/events` は `execution_events` の行を時系列で配信する。再接続時は `Last-Event-ID` から再開する。イベント種別は [`02-data-model.md`](./02-data-model.md) 5.3 を参照する。
+
+### 5.5 プログラム用 API
+
+認証区分はすべて「プログラム用」（3.6）。`127.0.0.1:<port>` でだけ受け付ける。入力・上限・取り出せるファイルは [`20-program-intake.md`](./20-program-intake.md) で定める。
+
+| Method | Endpoint | 内容 | 詳細 |
+|---|---|---|---|
+| POST | /api/programs/tasks | 仕事を頼む。振り分け先は鍵に登録したもので、要求では選べない。`Idempotency-Key` ヘッダが必須 | 20 の 4.4 |
+| GET | /api/programs/tasks/{id} | 状態と取り出せるファイルの一覧。その鍵が作ったタスクだけ | 20 の 4.5 |
+| GET | /api/programs/tasks/{id}/files/{name...} | ファイルの中身。最新の Execution が `completed` のときの、確かめる段の `out_file` と `summary.md` だけ | 20 の 4.5 |
 
 ## 6. エラー処理
 
