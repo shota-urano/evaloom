@@ -101,6 +101,15 @@ func interruptRunnerTx(ctx context.Context, tx *sql.Tx, runnerID, reason string)
 	if err != nil {
 		return err
 	}
+	if err := interruptExecutionsTx(ctx, tx, runnerID, reason, changes); err != nil {
+		return err
+	}
+	return interruptRouteProposalsTx(ctx, tx, runnerID)
+}
+
+// interruptExecutionsTx moves each change to interrupted with reason as
+// error_message (spec 04 3.9, 3.9.1).
+func interruptExecutionsTx(ctx context.Context, tx *sql.Tx, runnerID, reason string, changes []task.Transition) error {
 	for _, change := range changes {
 		// Classify first: the transition writes the Linear comment body from
 		// the classification in this transaction (spec 16 3.3).
@@ -131,7 +140,59 @@ func interruptRunnerTx(ctx context.Context, tx *sql.Tx, runnerID, reason string)
 			return err
 		}
 	}
-	return interruptRouteProposalsTx(ctx, tx, runnerID)
+	return nil
+}
+
+// UnreportedClaimGrace is how long a claimed Execution may be missing from
+// its Runner's heartbeat (runningExecutionIds) before the heartbeat interrupts
+// it (spec 04 3.9.1, 2026-11-30). The Runner adds a claimed Execution to its
+// heartbeat as soon as the claim response arrives, so a longer absence means
+// the response was lost or the job ended without reporting a stage.
+var UnreportedClaimGrace = 60 * time.Second
+
+// ReasonUnreportedClaim is the error_message of such an interruption.
+const ReasonUnreportedClaim = "runner_not_running_claimed_execution"
+
+// interruptUnreportedClaimsTx interrupts the Runner's claimed Executions that
+// are not in running and were claimed at least UnreportedClaimGrace before
+// now. Only claimed is covered: a started stage has its own report.
+func interruptUnreportedClaimsTx(ctx context.Context, tx *sql.Tx, runnerID string, running []string, now time.Time) error {
+	reported := map[string]bool{}
+	for _, id := range running {
+		reported[id] = true
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT e.id, e.task_id, e.status, t.status, coalesce(e.claimed_at, '')
+		FROM executions e JOIN tasks t ON t.id = e.task_id
+		WHERE e.runner_id = ? AND e.status = 'claimed' ORDER BY e.id`, runnerID)
+	if err != nil {
+		return err
+	}
+	var changes []task.Transition
+	for rows.Next() {
+		var change task.Transition
+		var claimedAt string
+		if err := rows.Scan(&change.ExecutionID, &change.TaskID, &change.FromExecution, &change.FromTask, &claimedAt); err != nil {
+			rows.Close()
+			return err
+		}
+		if reported[change.ExecutionID] {
+			continue
+		}
+		// Compare parsed times, not variable-width RFC3339 text. A missing or
+		// unreadable claim time is treated as old: the row has a runner_id, so
+		// it was claimed, and keeping it claimed would hold the queue.
+		if claimed, err := time.Parse(time.RFC3339Nano, claimedAt); err == nil && now.Sub(claimed) < UnreportedClaimGrace {
+			continue
+		}
+		change.ToExecution = model.ExecutionInterrupted
+		changes = append(changes, change)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	return interruptExecutionsTx(ctx, tx, runnerID, ReasonUnreportedClaim, changes)
 }
 
 func interruptRouteProposalsTx(ctx context.Context, tx *sql.Tx, runnerID string) error {

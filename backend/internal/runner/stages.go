@@ -141,40 +141,67 @@ func (runner *Runner) ExecuteStages(ctx context.Context, claim Claim, services S
 			return fmt.Errorf("runner: sandbox request paths are required")
 		}
 	}
-	return runner.WithProfile(ctx, claim, func(ctx context.Context, profile LoadedProfile) error {
+	started := false
+	err := runner.WithProfile(ctx, claim, func(ctx context.Context, profile LoadedProfile) error {
+		started = true
 		return runner.executeStages(ctx, claim, profile, services)
 	})
+	if !started && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		// Stopped while the Profile was being read: no stage has started, so
+		// end the one the claim starts with (spec 05 6) instead of leaving the
+		// Execution claimed.
+		def, _ := contract.DecodeProfile(claim.Profile.Definition)
+		return runner.stopBeforeStage(context.WithoutCancel(ctx), services.Reporter, claim.Execution.ID, claimFirstStage(claim, def), err)
+	}
+	return err
+}
+
+// claimFirstStage is the stage the Control Plane expects a claim to start
+// with: its resume stage, or the Profile's first stage.
+func claimFirstStage(claim Claim, def contract.ProfileDefinition) model.Stage {
+	if claim.Execution.ResumeStage != nil {
+		if s := model.Stage(*claim.Execution.ResumeStage); s.Validate() == nil {
+			return s
+		}
+	}
+	return stageplan.First(def)
 }
 
 func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile LoadedProfile, services StageServices) error {
 	// Heartbeat cancellation stops the job, not delivery of its final report.
 	reportCtx := context.WithoutCancel(ctx)
 	stage := stageplan.First(profile.Definition)
+	// A claim the Runner cannot resume ends the stage the Control Plane
+	// expects with config_error, as an unbuildable request does (spec 05 6).
+	badResume := func(cause error) error {
+		return runner.failStageBeforeStart(reportCtx, services.Reporter, claim.Execution.ID,
+			claimFirstStage(claim, profile.Definition), "config_error", "runner could not resume the stage", cause)
+	}
 	var resume stageResume
 	if raw := bytes.TrimSpace(claim.Resume); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 		if err := json.Unmarshal(raw, &resume); err != nil ||
 			(resume.Stage != model.StageWork && resume.Stage != model.StagePublish) {
-			return fmt.Errorf("runner: invalid stage resume")
+			return badResume(fmt.Errorf("runner: invalid stage resume"))
 		}
 		stage = resume.Stage
 	}
 	if (claim.Execution.ResumeStage == nil) != (resume.Stage == "") ||
 		(claim.Execution.ResumeStage != nil && *claim.Execution.ResumeStage != string(resume.Stage)) {
-		return fmt.Errorf("runner: inconsistent stage resume")
+		return badResume(fmt.Errorf("runner: inconsistent stage resume"))
 	}
 	completed := append([]model.Stage(nil), resume.CompletedStages...)
 	seen := map[model.Stage]bool{}
 	for _, done := range completed {
 		if stageIndex(done) < 0 || stageIndex(done) >= stageIndex(stage) || seen[done] ||
 			(done == model.StagePrepare && profile.Definition.Stages.Prepare == nil) {
-			return fmt.Errorf("runner: invalid completed stages")
+			return badResume(fmt.Errorf("runner: invalid completed stages"))
 		}
 		seen[done] = true
 	}
 	workspacePrepared := false
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return runner.stopBeforeStage(reportCtx, services.Reporter, claim.Execution.ID, stage, err)
 		}
 		requestLinks, links, linksErr := stageTaskLinks(claim, profile.Definition, stage, services.Adapters)
 		request, err := stageRequestWithLinks(claim, stage, services.Paths, resume, requestLinks)
@@ -182,7 +209,16 @@ func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile Lo
 			return runner.failUnbuildableStage(reportCtx, services.Reporter, claim.Execution.ID, stage, err)
 		}
 		attempt, err := services.Reporter.StartStage(reportCtx, claim.Execution.ID, stage, request)
+		if errors.Is(err, errStageRequestNotSaved) {
+			// Nothing reached the Control Plane; end the stage with a
+			// placeholder held in memory (spec 05 6).
+			return runner.failStageBeforeStart(reportCtx, services.Reporter, claim.Execution.ID, stage,
+				"config_error", "runner could not save the stage request", err)
+		}
 		if err != nil {
+			// A rejected stage_started (4xx) cannot be reported by the Runner.
+			// Once this job ends the Execution leaves the heartbeat and the
+			// Control Plane interrupts it (spec 04 3.9.1).
 			return err
 		}
 		if attempt < 1 {
@@ -198,6 +234,7 @@ func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile Lo
 			}
 		}
 		var outcome StageOutcome
+		var noteErr error
 		if err != nil {
 			code := "config_error"
 			if errors.Is(err, errStageOutMissing) || errors.Is(err, errWorkspaceMissing) {
@@ -210,9 +247,11 @@ func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile Lo
 			if errors.Is(err, errWorkspaceMissing) {
 				reason += ": " + claim.Workspace.Path
 			}
+			// A failed note loses only the reason; the stage is still finished
+			// so the Execution does not stay active.
 			if services.Reporter == StageReporter(runner) {
-				if noteErr := runner.noteRunnerFailure(reportCtx, claim.Execution.ID, stage, code+": "+reason); noteErr != nil {
-					return errors.Join(err, noteErr)
+				if noteErr = runner.noteRunnerFailure(reportCtx, claim.Execution.ID, stage, code+": "+reason); noteErr != nil {
+					noteErr = errors.Join(err, noteErr)
 				}
 			}
 		} else if err := ctx.Err(); err != nil {
@@ -246,10 +285,10 @@ func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile Lo
 		}
 		next, err := services.Reporter.FinishStage(reportCtx, claim.Execution.ID, stage, attempt, outcome)
 		if err != nil {
-			return err
+			return errors.Join(noteErr, err)
 		}
 		if next.Next == "stop" {
-			return nil
+			return noteErr
 		}
 		// A malformed response must not skip stages, restart a failed stage,
 		// or create an automatic retry. Only the immediate successor is legal.
@@ -266,19 +305,56 @@ func (runner *Runner) executeStages(ctx context.Context, claim Claim, profile Lo
 }
 
 // failUnbuildableStage ends a stage whose request cannot be assembled from the
-// claim (spec 05 6: config_error without starting the stage). Nothing runs:
-// stage_started registers a placeholder request that records the failure, the
-// reason goes to the stage log as one stream=runner "config_error: " line, and
-// stage_finished reports config_error, so the Control Plane fails the
-// Execution with that reason instead of leaving it active and holding later
-// tasks (task-005, 2026-11-29). The cause is returned for the Runner's own log.
+// claim (spec 05 6: config_error without starting the stage), so the Control
+// Plane fails the Execution with that reason instead of leaving it active and
+// holding later tasks (task-005, 2026-11-29). The cause is returned for the
+// Runner's own log.
 func (runner *Runner) failUnbuildableStage(ctx context.Context, reporter StageReporter, executionID string, stage model.Stage, cause error) error {
-	reason := "runner could not build the stage request: " + stageFailureReason(cause)
-	placeholder, err := json.Marshal(map[string]any{"stage": stage, "runnerError": "config_error", "message": reason})
+	return runner.failStageBeforeStart(ctx, reporter, executionID, stage, "config_error", "runner could not build the stage request", cause)
+}
+
+// stopBeforeStage handles a job context that ended before stage started
+// (spec 05 6). An owner's cancellation (heartbeat cancelExecutionIds) is
+// reported as cancelled and a deadline as timeout, as stageInterruption does
+// for a running stage. When the Runner itself is stopping, nothing is
+// reported: the next boot's first heartbeat interrupts the Execution (spec 04
+// 3.9). The cause is always returned.
+func (runner *Runner) stopBeforeStage(ctx context.Context, reporter StageReporter, executionID string, stage model.Stage, cause error) error {
+	if !errors.Is(cause, context.DeadlineExceeded) && !runner.cancelRequested(executionID) {
+		return cause
+	}
+	return runner.failStageBeforeStart(ctx, reporter, executionID, stage, stageInterruption(cause),
+		"runner stopped before the stage started", cause)
+}
+
+// cancelRequested reports whether a heartbeat asked to cancel the Execution.
+func (runner *Runner) cancelRequested(executionID string) bool {
+	runner.mu.Lock()
+	defer runner.mu.Unlock()
+	return runner.cancelledExecutions[executionID]
+}
+
+// failStageBeforeStart ends stage with runnerError code without running
+// anything. stage_started registers a placeholder request that records the
+// failure, the reason goes to the stage log as one stream=runner "<code>: "
+// line, and stage_finished reports code, so the Control Plane ends the
+// Execution with that reason instead of leaving it claimed. The Runner's own
+// reporter sends the placeholder from memory, so a Runner that cannot write
+// its data directory still reports. The cause is returned with any report
+// failure.
+func (runner *Runner) failStageBeforeStart(ctx context.Context, reporter StageReporter, executionID string, stage model.Stage, code, summary string, cause error) error {
+	reason := summary + ": " + stageFailureReason(cause)
+	placeholder, err := json.Marshal(map[string]any{"stage": stage, "runnerError": code, "message": reason})
 	if err != nil {
 		return errors.Join(cause, err)
 	}
-	attempt, err := reporter.StartStage(ctx, executionID, stage, placeholder)
+	own := reporter == StageReporter(runner)
+	var attempt int
+	if own {
+		attempt, err = runner.startStage(ctx, executionID, stage, placeholder, true)
+	} else {
+		attempt, err = reporter.StartStage(ctx, executionID, stage, placeholder)
+	}
 	if err != nil {
 		return errors.Join(cause, err)
 	}
@@ -287,13 +363,14 @@ func (runner *Runner) failUnbuildableStage(ctx context.Context, reporter StageRe
 	}
 	// Only the Runner's own reporter delivers logs to the Control Plane; a
 	// substituted reporter (tests) receives the outcome alone.
-	if reporter == StageReporter(runner) {
-		if err := runner.noteRunnerFailure(ctx, executionID, stage, "config_error: "+reason); err != nil {
-			return errors.Join(cause, err)
-		}
+	// A failed note loses only the reason; stage_finished is still sent so the
+	// Execution does not stay active.
+	var noteErr error
+	if own {
+		noteErr = runner.noteRunnerFailure(ctx, executionID, stage, code+": "+reason)
 	}
-	_, err = reporter.FinishStage(ctx, executionID, stage, attempt, StageOutcome{RunnerError: strPtr("config_error")})
-	return errors.Join(cause, err)
+	_, err = reporter.FinishStage(ctx, executionID, stage, attempt, StageOutcome{RunnerError: strPtr(code)})
+	return errors.Join(cause, noteErr, err)
 }
 
 // noteRunnerFailure delivers one stream=runner line in the stage's log before

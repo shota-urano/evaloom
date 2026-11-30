@@ -1,8 +1,11 @@
 package runner
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -26,12 +29,33 @@ func (runner *Runner) RegisterLogArtifact(ctx context.Context, artifact LogArtif
 // deliverArtifact retains one closed file and identity until registration is
 // acknowledged or the execution is cancelled. Never rerun the producing stage.
 func (runner *Runner) deliverArtifact(ctx context.Context, artifact LogArtifact) error {
+	return runner.deliverArtifactUntil(ctx, artifact, false)
+}
+
+// artifactRejectedError is a 4xx answer to an artifact registration. Resending
+// the same artifact cannot succeed (for example, the Execution is no longer
+// active), so a stage start stops instead of retrying while the Runner keeps
+// reporting the Execution as running (spec 04 3.9.1).
+type artifactRejectedError struct{ status int }
+
+func (e *artifactRejectedError) Error() string {
+	return fmt.Sprintf("runner: artifact returned HTTP %d", e.status)
+}
+
+// deliverArtifactUntil retries until delivery succeeds or ctx ends. With
+// stopOnRejection it also stops at a 4xx answer.
+func (runner *Runner) deliverArtifactUntil(ctx context.Context, artifact LogArtifact, stopOnRejection bool) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := runner.registerArtifact(ctx, artifact); err == nil {
+		err := runner.registerArtifact(ctx, artifact)
+		if err == nil {
 			return nil
+		}
+		var rejected *artifactRejectedError
+		if stopOnRejection && errors.As(err, &rejected) {
+			return err
 		}
 		// Spec 05, section 6: preserve the local artifact for later resend.
 		// Reuse the Runner's existing retry interval; no new timeout default.
@@ -68,12 +92,16 @@ func (runner *Runner) registerArtifact(ctx context.Context, artifact LogArtifact
 		redacted = "1"
 	}
 	query := url.Values{"artifactId": {artifact.ID}, "stage": {artifact.Stage}, "kind": {artifact.Kind}, "name": {artifact.Name}, "redacted": {redacted}}
-	file, err := os.Open(artifact.Path)
-	if err != nil {
-		return fmt.Errorf("runner: open saved artifact failed")
+	var body io.Reader = bytes.NewReader(artifact.Data)
+	if artifact.Path != "" {
+		file, err := os.Open(artifact.Path)
+		if err != nil {
+			return fmt.Errorf("runner: open saved artifact failed")
+		}
+		defer file.Close()
+		body = file
 	}
-	defer file.Close()
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"?"+query.Encode(), file)
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"?"+query.Encode(), body)
 	if err != nil {
 		return fmt.Errorf("runner: create artifact request failed")
 	}
@@ -84,6 +112,9 @@ func (runner *Runner) registerArtifact(ctx context.Context, artifact LogArtifact
 		return fmt.Errorf("runner: artifact transport failed")
 	}
 	defer response.Body.Close()
+	if response.StatusCode >= 400 && response.StatusCode < 500 {
+		return &artifactRejectedError{response.StatusCode}
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("runner: artifact returned HTTP %d", response.StatusCode)
 	}
