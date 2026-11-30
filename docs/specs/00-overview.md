@@ -45,6 +45,7 @@ Evaloom は、Linear などから仕事を受け取り、どの Project また�
 ┌───────────────────────────────────────────────────────────────┐
 │ Control Plane (Go, launchd 常駐)          → 01-architecture.md  │
 │  ├ Linear Poller・振り分け・振り分けの提案の管理 → 15, 19          │
+│  ├ プログラムからの入口（鍵付き、ループバックだけ）→ 20            │
 │  ├ Registry（Project・スペシャルハーネス・Profile・振り分けの表）→ 03 │
 │  ├ Task / Execution 管理・同時実行制御・判断待ち → 04             │
 │  ├ 承認の作成・照合・消費                  → 17                  │
