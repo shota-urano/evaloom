@@ -1,6 +1,6 @@
 ---
 status: confirmed
-confirmed_rev: 5a00fb9
+confirmed_rev: 5a3f648
 written: 2026-11-10
 範囲: 自動のセキュリティテスト（設定環境の分離、段ごとの隔離、隔離突破、出す直前の問い合わせ、ハーネス契約への適合、振り分けの提案の隔離）
 ---
@@ -176,9 +176,14 @@ Evaloom が契約の Evaloom の義務（15章）と検査の規則を守って�
 | テスト | 置き場所 | 実行のタイミング |
 |---|---|---|
 | 3.2〜3.6 | evaloom リポジトリ（中央の横断テスト、requirements 14.3） | 変更のたびに Mac mini で実行する。Sandbox の実体が要るため |
+| 3.8 | evaloom リポジトリ（`backend/internal/api/programs_test.go`） | 変更のたびに実行する。Sandbox は要らない |
 | 3.1 | evaloom リポジトリ | モデル API の認証情報が要るため、Mac mini で手動または定期で実行する。CLI の版を上げたとき・Sandbox の設定を変えたときは必須 |
 
 どのテストを `make verify` などの通常の検証に含めるかは実装時に確定する。
+
+### 3.8 プログラム用 API の権限境界テスト（[`20-program-intake.md`](./20-program-intake.md)）
+
+外のプログラムの鍵で、本人用 API・Runner 用 API に届かないこと、ループバックの外や中継からは鍵があっても受け付けないこと、ほかの鍵のタスクと取り出せないファイルが見えないことを確かめる。ケースは 20 の 9章のとおりとする（認証区分の取り違え、Host・Origin・中継のヘッダ、振り分け先の指定、冪等、上限、ほかの鍵のタスク、取り出せるファイル、鍵の値が DB・ログ・audit_logs に残らないこと）。
 
 ## 4. 設定値・確定値
 
@@ -235,6 +240,8 @@ Evaloom が契約の Evaloom の義務（15章）と検査の規則を守って�
   - 受け入れ基準: 3.6 の全ケースで期待する結果になり、本人の承認なしに Execution が作られない
 - [ ] [Backend] 設定環境の分離テスト（3.1、実際の Codex / Claude Code を使う）
   - 受け入れ基準: Codex と Claude Code の両方で、カナリア A が出力に現れず、カナリア B が現れる
+- [x] [Backend] プログラム用 API の権限境界テスト（3.8）。20 の実装単位と一緒に実装済み（PR #157、`backend/internal/api/programs_test.go`）
+  - 受け入れ基準: 20 の 9章の全ケースが通る
 
 ## 10. 要確認
 
