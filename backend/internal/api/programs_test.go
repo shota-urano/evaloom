@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -202,28 +203,33 @@ func TestProgramTaskUnavailableRoute(t *testing.T) {
 	requireProjectError(t, status, body, http.StatusUnprocessableEntity, PreconditionFailed, "route", "route_unavailable")
 }
 
-// spec 20 4.6, Q236: two unfinished tasks and four per JST day per key.
+// spec 20 4.6, Q236: five unfinished tasks and ten per JST day per key.
 // Replays are not counted.
 func TestProgramTaskLimits(t *testing.T) {
 	p := newProgramFixture(t)
-	first := p.mustCreate(t, "1", http.StatusCreated)
-	second := p.mustCreate(t, "2", http.StatusCreated)
-	status, body := p.create(t, "3", programInput())
+	finals := [][2]string{{"completed", "succeeded"}, {"failed", "failed"}, {"cancelled", "cancelled"}}
+	var ids []string
+	for i := 1; i <= 5; i++ {
+		ids = append(ids, p.mustCreate(t, strconv.Itoa(i), http.StatusCreated).TaskID)
+	}
+	status, body := p.create(t, "6", programInput())
 	requireProjectError(t, status, body, http.StatusTooManyRequests, TooManyRequests, "tasks", "open_limit")
 	p.mustCreate(t, "1", http.StatusOK)
-	p.finish(t, first.TaskID, "completed", "succeeded")
-	p.finish(t, second.TaskID, "failed", "failed")
-	third := p.mustCreate(t, "3", http.StatusCreated)
-	p.finish(t, third.TaskID, "cancelled", "cancelled")
-	p.mustCreate(t, "4", http.StatusCreated)
-	status, body = p.create(t, "5", programInput())
+	for i, id := range ids {
+		p.finish(t, id, finals[i%3][0], finals[i%3][1])
+	}
+	for i := 6; i <= 10; i++ {
+		task := p.mustCreate(t, strconv.Itoa(i), http.StatusCreated)
+		p.finish(t, task.TaskID, finals[i%3][0], finals[i%3][1])
+	}
+	status, body = p.create(t, "11", programInput())
 	requireProjectError(t, status, body, http.StatusTooManyRequests, TooManyRequests, "tasks", "daily_limit")
 	// A task created before today's 00:00 JST does not count toward today.
 	yesterday := time.Now().In(programDay).Add(-24 * time.Hour).UTC().Format(time.RFC3339)
-	if _, err := p.db.Exec(`UPDATE tasks SET created_at = ? WHERE id IN (?, ?)`, yesterday, first.TaskID, second.TaskID); err != nil {
+	if _, err := p.db.Exec(`UPDATE tasks SET created_at = ? WHERE id IN (?, ?)`, yesterday, ids[0], ids[1]); err != nil {
 		t.Fatal(err)
 	}
-	p.mustCreate(t, "5", http.StatusCreated)
+	p.mustCreate(t, "11", http.StatusCreated)
 }
 
 // spec 20 4.1, 4.2, 9章: authentication classes and the loopback boundary.

@@ -26,8 +26,8 @@ import (
 // Spec 20 4.4 and 4.6. The limits are Evaloom constants; change the spec to
 // change them.
 const (
-	programMaxOpenTasks   = 2
-	programMaxDailyTasks  = 4
+	programMaxOpenTasks   = 5
+	programMaxDailyTasks  = 10
 	programMaxTitleRunes  = 500
 	programMaxBodyRunes   = 20000
 	programMaxIdemKeyLen  = 200
