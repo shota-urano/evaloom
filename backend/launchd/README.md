@@ -380,28 +380,14 @@ launchctl bootstrap "gui/$(id -u)" "$PWD/data/launchd/org.evaloom.evaloom-runner
 クリックの確認は表示直後と60秒以上経ってヘルパーが終了した後の両方で行う。
 これらは`make verify`の範囲外の手動確認とする。
 
-## 別の端末からのアクセス（Tailscale Services）
+## 別の端末からのアクセス（Tailscale）
 
 仕様の正本は`docs/specs/18-remote-access.md`の3.1と3.2。
-管理画面は tailnet の中だけに、Tailscale Services のサービス`svc:evaloom`として`https://evaloom.tailb76d84.ts.net`で出す。
-Mac mini の端末名`orionmac-mini.tailb76d84.ts.net`の「/」はほかのサービス（cerebellum）が使っているため、端末名は使わない。
-Funnel（インターネットへの公開）は使わない。2026-11-21 に本人が以下の手順で設定し、別の端末からログインできることを確かめた。
+管理画面は tailnet の中だけに、Mac mini の端末名の8443番`https://orionmac-mini.tail7b6418.ts.net:8443`で出す。
+同じ端末名の443番は NEXUS が使っている。Tailscale Services とタグは使わない。Funnel（インターネットへの公開）も使わない。
 
-### Tailscale の管理画面（login.tailscale.com）
-
-1. Access controls のポリシーの`tagOwners`に`"tag:server": ["autogroup:admin"]`を足す。
-2. Services で`evaloom`（ポートは`tcp:443`）を定義する。
-3. ポリシーに、本人の端末からサービスへの接続を許す grants を足す。Tailscale Services は grants で明示的に許可しない限り届かない。
-
-   ```json
-   "grants": [
-       {
-           "src": ["autogroup:member"],
-           "dst": ["svc:evaloom"],
-           "ip":  ["tcp:443"],
-       },
-   ],
-   ```
+2026-12-24 に、前の住所`https://evaloom.tailb76d84.ts.net`（Tailscale Services の`svc:evaloom`、2026-11-21 に設定）からこの形に変えた。
+本人の Tailscale のアカウントが uslab.jp（tailnet は`tailb76d84`）から Gmail（`tail7b6418`）に変わり、本人が新しい方を使い続けると決めたため。前の住所は使えない。
 
 ### Mac mini
 
@@ -409,33 +395,48 @@ Tailscale の CLI は`/Applications/Tailscale.app/Contents/MacOS/Tailscale`に�
 
 ```sh
 TS=/Applications/Tailscale.app/Contents/MacOS/Tailscale
-# Mac mini にタグを付ける（管理画面の Edit ACL tags が押せない場合）。
-# tailscale up は既定値以外の設定をすべて書く必要がある。出口ノードを使っていないのに
-# --exit-node-allow-lan-access が有効だと up が通らないため、先に無効にした。
-$TS set --exit-node-allow-lan-access=false
-$TS up --advertise-tags=tag:server --accept-routes
-# サービスとして evaloomd へ中継する
-$TS serve --service=svc:evaloom --https=443 http://127.0.0.1:8080
+# 端末名の8443番を evaloomd へ中継する。443番の NEXUS の設定は変わらない
+$TS serve --bg --https=8443 http://127.0.0.1:8080
+# 443番（NEXUS）と8443番（evaloom）の両方が「tailnet only」で出ることを確かめる
 $TS serve status
 ```
 
-`serve`の後、管理画面の Services で Mac mini を`svc:evaloom`の出し手として承認する。
+`$TS serve reset`は NEXUS の443番の設定も消すので使わない。8443番だけを止めるときは`$TS serve --https=8443 off`を使う。
 
 ### evaloomd
 
 evaloomd に、許可する名前を起動オプション`-remote-host`で1つだけ渡す（指定が無いと`127.0.0.1:<port>`以外の Host を 403 にする）。
-「ビルドとplist生成」で作った plist は`-remote-host`を含まないので、登録済みの plist に足して登録し直す。
+443番以外で出すときは`名前:ポート`の形で渡す。443番で出すときはポートを付けない（ブラウザが Host と Origin から443を省くため、`:443`は起動時にエラーになる）。
+
+ポート付きの値は、2026-12-24 の変更を含む版の`evaloomd`だけが受け付ける。古い版に渡すと起動時にエラーで終了し、launchd が起動を繰り返す。必ずバイナリを入れ替えてから plist を変える。
+
+「ビルドとplist生成」で作った plist は`-remote-host`を含まない。次の手順は、すでにあれば値を置き換え、無ければ足してから登録し直す。
 
 ```sh
 P=~/Library/LaunchAgents/org.evaloom.evaloomd.plist
-cp "$P" ~/org.evaloom.evaloomd.plist.bak
-/usr/libexec/PlistBuddy -c "Add :ProgramArguments: string -remote-host" \
-  -c "Add :ProgramArguments: string evaloom.tailb76d84.ts.net" "$P"
+cp "$P" ~/org.evaloom.evaloomd.plist.prev-$(date +%Y%m%d%H%M)
+python3 - "$P" <<'PY'
+import plistlib
+import sys
+
+path = sys.argv[1]
+name = "orionmac-mini.tail7b6418.ts.net:8443"
+with open(path, "rb") as source:
+    config = plistlib.load(source)
+args = config["ProgramArguments"]
+if "-remote-host" in args:
+    args[args.index("-remote-host") + 1] = name
+else:
+    args += ["-remote-host", name]
+with open(path, "wb") as target:
+    plistlib.dump(config, target)
+PY
 plutil -lint "$P"
 launchctl bootout "gui/$(id -u)/org.evaloom.evaloomd"
 launchctl bootstrap "gui/$(id -u)" "$P"
 ```
 
-確かめ方: Mac mini で`curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: evaloom.tailb76d84.ts.net' http://127.0.0.1:8080/`が 200 を返す。
-tailnet の別の端末で`https://evaloom.tailb76d84.ts.net`を開き、「本人のパスワード設定」で設定した ID とパスワードでログインできる。
-サービスを出している Mac mini 自身からは`https://evaloom.tailb76d84.ts.net`に届かなかった（2026-11-21 実測）ので、確認は別の端末で行う。
+確かめ方: Mac mini で`curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: orionmac-mini.tail7b6418.ts.net:8443' http://127.0.0.1:8080/`が 200 を返す。
+tailnet の別の端末で`https://orionmac-mini.tail7b6418.ts.net:8443`を開き、「本人のパスワード設定」で設定した ID とパスワードでログインできる。
+
+Cookie はポートで分かれないため、同じ端末名の NEXUS と evaloom の Cookie は互いに相手にも送られる。名前は NEXUS が`nexus_device`、evaloom が`evaloom_session`で重ならない（2026-12-24 にソースで確認）。この端末名でほかのサービスを出すときは、Cookie の名前が重ならないことを確かめる。

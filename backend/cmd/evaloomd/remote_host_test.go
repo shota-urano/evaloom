@@ -14,13 +14,17 @@ import (
 // Exercise the startup flag through a real loopback listener, including the
 // default with no remote name. tailscale serve itself is configured by the owner.
 func TestRunRemoteHostFlag(t *testing.T) {
-	const remoteHost = "orionmac-mini.tailb76d84.ts.net"
-	for _, enabled := range []bool{false, true} {
-		name := "default"
-		if enabled {
-			name = "remote-host"
-		}
-		t.Run(name, func(t *testing.T) {
+	const name = "orionmac-mini.tailb76d84.ts.net"
+	for _, tc := range []struct {
+		name, remoteHost string
+		enabled          bool
+	}{
+		{"default", name, false},
+		{"remote-host", name, true},
+		{"remote-host with port", name + ":8443", true},
+	} {
+		remoteHost, enabled := tc.remoteHost, tc.enabled
+		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "evaloom.db")
 			configureTestOwner(t, path)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

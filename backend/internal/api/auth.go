@@ -59,12 +59,21 @@ func NewOwnerAuth(db *sql.DB, logger *slog.Logger, host string, remoteHosts ...s
 		remoteHost = remoteHosts[0]
 	}
 	if remoteHost != "" && !validRemoteHost(remoteHost) {
-		return nil, fmt.Errorf("api: remote host must be a single DNS name without a scheme, port, or wildcard")
+		return nil, fmt.Errorf("api: remote host must be a single DNS name, optionally with a port other than 443, without a scheme or wildcard")
 	}
 	return &OwnerAuth{db: db, logger: logger, host: host, remoteHost: remoteHost, now: time.Now}, nil
 }
 
-func validRemoteHost(host string) bool {
+// validRemoteHost accepts "name" or "name:port". Browsers omit the default
+// HTTPS port from Host and Origin, so "name:443" could never match exactly.
+func validRemoteHost(value string) bool {
+	host, port, hasPort := strings.Cut(value, ":")
+	if hasPort {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || n == 443 || strconv.Itoa(n) != port {
+			return false
+		}
+	}
 	if len(host) > 253 || net.ParseIP(host) != nil {
 		return false
 	}

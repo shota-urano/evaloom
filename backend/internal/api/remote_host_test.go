@@ -8,15 +8,24 @@ import (
 	"github.com/shota-urano/evaloom/backend/internal/ownerauth"
 )
 
-const testRemoteHost = "orionmac-mini.tailb76d84.ts.net"
+const (
+	testRemoteHost     = "orionmac-mini.tailb76d84.ts.net"
+	testRemoteHostPort = testRemoteHost + ":8443"
+)
 
 // The HTTP connection still terminates at loopback, as it does behind
 // tailscale serve. No TLS or forwarded headers are needed at evaloomd.
 func TestRemoteHostLoginSessionAndSecureCookie(t *testing.T) {
-	f := newRemoteAuthFixture(t, testRemoteHost, nil)
+	for _, host := range []string{testRemoteHost, testRemoteHostPort} {
+		t.Run(host, func(t *testing.T) { remoteHostLoginSessionAndSecureCookie(t, host) })
+	}
+}
+
+func remoteHostLoginSessionAndSecureCookie(t *testing.T, remoteHost string) {
+	f := newRemoteAuthFixture(t, remoteHost, nil)
 	remote := func(r *http.Request) {
-		r.Host = testRemoteHost
-		r.Header.Set("Origin", "https://"+testRemoteHost)
+		r.Host = remoteHost
+		r.Header.Set("Origin", "https://"+remoteHost)
 		// Spoofed proxy metadata must not change the validated route.
 		r.Header.Set("X-Forwarded-Host", f.auth.host)
 		r.Header.Set("X-Forwarded-Proto", "http")
@@ -56,7 +65,7 @@ func TestRemoteHostLoginSessionAndSecureCookie(t *testing.T) {
 	}
 	// Configuring a remote name leaves direct HTTP login cookies non-Secure.
 	local := f.passwordLogin(t, testOwnerID, testOwnerPassword, func(r *http.Request) {
-		r.Header.Set("X-Forwarded-Host", testRemoteHost)
+		r.Header.Set("X-Forwarded-Host", remoteHost)
 		r.Header.Set("X-Forwarded-Proto", "https")
 	})
 	if local.status != http.StatusOK || len(local.cookies) != 1 || local.cookies[0].Secure {
@@ -113,6 +122,14 @@ func TestRemoteHostRequiresConfigurationAndMatchingOrigin(t *testing.T) {
 		{"remote with local origin", testRemoteHost, testRemoteHost, "", "origin_mismatch", false},
 		{"local with remote origin", testRemoteHost, "", "https://" + testRemoteHost, "origin_mismatch", false},
 		{"duplicate origin", testRemoteHost, testRemoteHost, "https://" + testRemoteHost, "origin_mismatch", true},
+		{"port host unconfigured", testRemoteHost, testRemoteHostPort, "https://" + testRemoteHostPort, "host_mismatch", false},
+		{"port origin unconfigured", testRemoteHost, testRemoteHost, "https://" + testRemoteHostPort, "origin_mismatch", false},
+		{"port omitted from host", testRemoteHostPort, testRemoteHost, "https://" + testRemoteHostPort, "host_mismatch", false},
+		{"other port host", testRemoteHostPort, testRemoteHost + ":8444", "https://" + testRemoteHostPort, "host_mismatch", false},
+		{"port prefix host", testRemoteHostPort, testRemoteHost + ":84430", "https://" + testRemoteHostPort, "host_mismatch", false},
+		{"port omitted from origin", testRemoteHostPort, testRemoteHostPort, "https://" + testRemoteHost, "origin_mismatch", false},
+		{"other port origin", testRemoteHostPort, testRemoteHostPort, "https://" + testRemoteHost + ":8444", "origin_mismatch", false},
+		{"port http origin", testRemoteHostPort, testRemoteHostPort, "http://" + testRemoteHostPort, "origin_mismatch", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newRemoteAuthFixture(t, tc.configured, nil)
@@ -137,12 +154,29 @@ func TestRemoteHostRequiresConfigurationAndMatchingOrigin(t *testing.T) {
 	}
 }
 
+func TestRemoteHostConfigurationAcceptsNameWithOptionalPort(t *testing.T) {
+	db := runnerDB(t, 0)
+	for _, host := range []string{
+		"", testRemoteHost, testRemoteHostPort, testRemoteHost + ":1", testRemoteHost + ":80", testRemoteHost + ":65535",
+	} {
+		t.Run(host, func(t *testing.T) {
+			if _, err := NewOwnerAuth(db, nil, "127.0.0.1:8080", host); err != nil {
+				t.Fatalf("rejected valid remote host configuration %q: %v", host, err)
+			}
+		})
+	}
+}
+
 func TestRemoteHostConfigurationRejectsWildcardAndMultipleNames(t *testing.T) {
 	db := runnerDB(t, 0)
 	for _, hosts := range [][]string{
 		{"*.tailb76d84.ts.net"}, {"https://" + testRemoteHost}, {testRemoteHost + ":443"},
 		{testRemoteHost + ",other.ts.net"}, {testRemoteHost, "other.ts.net"},
 		{"127.0.0.1"}, {"::1"}, {" " + testRemoteHost}, {testRemoteHost + "/"},
+		{testRemoteHost + ":"}, {testRemoteHost + ":0"}, {testRemoteHost + ":65536"}, {testRemoteHost + ":08443"},
+		{testRemoteHost + ":+8443"}, {testRemoteHost + ":-1"}, {testRemoteHost + ":https"}, {testRemoteHost + ":8443 "},
+		{testRemoteHost + ":8443:8443"}, {testRemoteHostPort + "/"}, {"https://" + testRemoteHostPort},
+		{"*.tailb76d84.ts.net:8443"}, {"127.0.0.1:8443"}, {"[::1]:8443"}, {":8443"},
 		{"a..ts.net"}, {"-a.ts.net"}, {"a_.ts.net"},
 	} {
 		t.Run(strings.Join(hosts, ","), func(t *testing.T) {

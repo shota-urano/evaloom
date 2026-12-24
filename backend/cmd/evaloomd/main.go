@@ -161,7 +161,7 @@ func runWithInput(ctx context.Context, args []string, input *os.File, output io.
 	dataDir := flags.String("data-dir", "", "Control Plane artifact data directory outside Git tracking (requires -artifact-max-bytes)")
 	artifactMaxBytes := flags.Int64("artifact-max-bytes", 0, "maximum artifact body size in bytes (requires -data-dir)")
 	port := flags.Int("port", defaultPort, "HTTP port on 127.0.0.1 (0 selects an available port)")
-	remoteHost := flags.String("remote-host", "", "single Tailscale DNS name allowed as Host with its HTTPS Origin")
+	remoteHost := flags.String("remote-host", "", "single Tailscale DNS name, or name:port when served on a port other than 443, allowed as Host with its HTTPS Origin")
 	webDir := flags.String("web", "", "directory of the built Management UI (frontend/dist); empty disables UI serving")
 	evaloomRepo := flags.String("evaloom-repo", "", "Evaloom Git repository whose startup HEAD commit supplies context/global/; empty disables Global Context")
 	if err := flags.Parse(args); err != nil {
@@ -180,7 +180,7 @@ func runWithInput(ctx context.Context, args []string, input *os.File, output io.
 		return setOwnerPassword(ctx, *path, flags.Args()[1:], input, output)
 	}
 	if *path == "" || flags.NArg() != 0 {
-		return fmt.Errorf("usage: evaloomd -db <database file path> [-port <0-65535>] [-remote-host <name>] [-web <built UI directory>] [-evaloom-repo <Evaloom repository>]")
+		return fmt.Errorf("usage: evaloomd -db <database file path> [-port <0-65535>] [-remote-host <name[:port]>] [-web <built UI directory>] [-evaloom-repo <Evaloom repository>]")
 	}
 	if *port < 0 || *port > 65535 {
 		return fmt.Errorf("evaloomd: port must be between 0 and 65535")

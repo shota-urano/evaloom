@@ -188,7 +188,7 @@ func TestCommentBodyDirectHarnessWithoutOptionalResults(t *testing.T) {
 }
 
 func TestCommentBodyManagementReferences(t *testing.T) {
-	for _, host := range []string{"", "orionmac-mini.tailb76d84.ts.net"} {
+	for _, host := range []string{"", "orionmac-mini.tailb76d84.ts.net", "orionmac-mini.tail7b6418.ts.net:8443"} {
 		t.Run("host="+host, func(t *testing.T) {
 			t.Cleanup(linearoutbox.SetRemoteHost(host))
 			db := outboxDB(t)
