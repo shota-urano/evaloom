@@ -280,15 +280,17 @@ func TestProgramAuthenticationBoundary(t *testing.T) {
 		expect(name, status, body, 403, Forbidden)
 	}
 	// The remote (tailnet) host is allowed for owners but never for programs.
-	remote, err := NewOwnerAuth(p.db, nil, p.auth.host, "evaloom.example.ts.net")
-	if err != nil {
-		t.Fatal(err)
+	for _, host := range []string{"evaloom.example.ts.net", "evaloom.example.ts.net:8443"} {
+		remote, err := NewOwnerAuth(p.db, nil, p.auth.host, host)
+		if err != nil {
+			t.Fatal(err)
+		}
+		remoteHandler := NewHandlerWithArtifacts(p.db, nil, remote, nil, ArtifactConfig{Store: p.files, MaxBytes: 1 << 20}, p.adapters)
+		status, body = p.do(t, remoteHandler, "GET", get, p.key, nil, func(r *http.Request) { r.Host = host })
+		expect("remote host "+host, status, body, 403, Forbidden)
 	}
-	remoteHandler := NewHandlerWithArtifacts(p.db, nil, remote, nil, ArtifactConfig{Store: p.files, MaxBytes: 1 << 20}, p.adapters)
-	status, body = p.do(t, remoteHandler, "GET", get, p.key, nil, func(r *http.Request) { r.Host = "evaloom.example.ts.net" })
-	expect("remote host", status, body, 403, Forbidden)
 	var rejects int
-	if err := p.db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action = 'auth.reject'`).Scan(&rejects); err != nil || rejects < 13 {
+	if err := p.db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action = 'auth.reject'`).Scan(&rejects); err != nil || rejects < 14 {
 		t.Fatalf("auth.reject audits=%d err=%v", rejects, err)
 	}
 	var leaked int

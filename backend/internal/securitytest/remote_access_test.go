@@ -190,7 +190,7 @@ func TestRemoteAccessPermissionBoundaries(t *testing.T) {
 
 func remoteAccessRejectHosts(t *testing.T, f *remoteAccessControl) {
 	cookie, csrf := f.login(t, remoteAccessPassword)
-	for _, host := range []string{"evil.example", remoteAccessHost + ".evil.example"} {
+	for _, host := range []string{"evil.example", remoteAccessHost + ".evil.example", remoteAccessHost + ":8444"} {
 		for _, route := range []struct{ method, path, body string }{
 			{"POST", "/auth/login", `{"id":"owner","password":"` + remoteAccessPassword + `"}`},
 			{"GET", "/api/session", ""},

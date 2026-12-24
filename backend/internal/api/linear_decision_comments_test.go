@@ -22,7 +22,7 @@ import (
 // bodies ensure routing reasons, approval targets, findings and questions stay
 // in the management UI. The last line is the spec 16 3.4 reconciliation key.
 func TestLinearDecisionOpenComments(t *testing.T) {
-	for _, host := range []string{"", "evaloom.example.ts.net"} {
+	for _, host := range []string{"", "evaloom.example.ts.net", "evaloom.example.ts.net:8443"} {
 		for _, source := range []string{"linear", "manual"} {
 			for _, kind := range []string{"route", "approval", "blocked", "question", "publish_unknown"} {
 				t.Run(host+"/"+source+"/"+kind, func(t *testing.T) {
